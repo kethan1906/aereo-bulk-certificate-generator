@@ -239,13 +239,13 @@ Errors:
 
 ## Bulk Processing Flow
 
-1. `POST /generation-jobs` -> Pydantic validates the request shape.
+1. `POST /api/v1/generation-jobs` -> Pydantic validates the request shape.
 2. `create_job` validates every recipient. Valid recipients become `PENDING` certificates; invalid ones are stored as `FAILED` with an error message. Everything is saved in one transaction.
 3. The route schedules `run_job_in_background` and returns `202` with the job id.
 4. The background task opens its **own** database session and calls `process_job`.
 5. Job status becomes `PROCESSING`. For each `PENDING` certificate: try to generate the PDF, mark it `SUCCESS` or `FAILED`, recompute the job counters, commit.
 6. When the loop ends the job becomes `COMPLETED` (no failures), `COMPLETED_WITH_ERRORS` (mixed) or `FAILED` (nothing succeeded).
-7. The client polls `GET /generation-jobs/{job_id}` and downloads each certificate from its `download_url`.
+7. The client polls `GET /api/v1/generation-jobs/{job_id}` and downloads each certificate from its `download_url`.
 
 ## Error Handling
 
@@ -339,6 +339,10 @@ curl -o certificate.pdf http://127.0.0.1:8000/api/v1/certificates/<certificate_i
 - **Relative file paths in the database**: the output folder can move without rewriting rows.
 - **PDF font limitation**: the built-in Helvetica font supports Western (cp1252) characters only. Names outside it (for example Telugu or Chinese) are rejected per recipient with a clear error instead of producing a broken PDF.
 - **Tables created at startup** with `create_all` instead of migrations, to keep the project small.
+
+## Development Status
+
+**Completed.** Everything listed under Features is implemented and covered by the test suite described above. It was built as an assignment project for local use: there is no authentication, and jobs run inside the web process, so a job that is still running is lost if the server stops (see Future Improvements).
 
 ## Future Improvements
 
