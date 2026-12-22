@@ -1,12 +1,12 @@
-# AEREO Bulk Certificate Generator API
+# AEREO Bulk Certificate Generator
+
+## Overview
 
 A backend API that accepts **one request containing many recipients**, generates a PDF certificate for every valid recipient from a single predefined template, tracks progress per job, and lets the client download each certificate.
 
 Built for the AEREO Software Development Intern backend assignment.
 
-## Problem statement
-
-An organization finishes an event or course and wants certificates for hundreds of participants. Instead of calling the API once per person, the client sends **one** request with the event details and the full recipient list. The API:
+The API:
 
 1. validates the request,
 2. stores a *generation job* and one *certificate record* per recipient,
@@ -15,6 +15,37 @@ An organization finishes an event or course and wants certificates for hundreds 
 5. serves each generated PDF for download.
 
 A problem with one recipient never stops the others.
+
+## Problem Statement
+
+An organization finishes an event or course and wants certificates for hundreds of participants. Instead of calling the API once per person, the client sends **one** request with the event details and the full recipient list.
+
+## Key Features
+
+- Bulk generation: one `POST` creates a job for up to 1000 recipients (configurable with `MAX_RECIPIENTS_PER_JOB`).
+- Request validation with Pydantic (HTTP 422 on malformed requests, including an event or issuer name the certificate font cannot print).
+- Per-recipient validation (empty name, invalid email, unsupported characters). Invalid recipients are recorded as `FAILED` with a reason; valid recipients are still generated.
+- Duplicate detection: a recipient whose name and email (case-insensitive) already appear earlier in the same request is recorded as `FAILED` with a "Duplicate recipient" reason, so nobody gets two certificates from one job.
+- Background processing with FastAPI `BackgroundTasks` (the `POST` returns `202 Accepted` immediately).
+- Isolated failures: each certificate is generated inside its own `try/except`.
+- Live progress: counts and `progress_percent` are updated after every certificate.
+- One professional landscape A4 certificate template (title, recipient, event, date, issuer, certificate ID). Long names, event titles and issuer names shrink and wrap onto extra lines so nothing is cut off at the page edge.
+- PDF download endpoint with a readable file name: `certificate-<recipient-name>-<certificate_id>.pdf`.
+- Automated tests with pytest (temporary database and folder per test).
+- Interactive Swagger UI at `/docs`.
+
+## Technology Stack
+
+| Purpose | Technology |
+| --- | --- |
+| Language | Python 3.10+ |
+| Web framework | FastAPI |
+| Validation | Pydantic v2 |
+| ORM | SQLAlchemy 2.0 |
+| Database | SQLite (local development) |
+| PDF generation | ReportLab |
+| Server | Uvicorn |
+| Tests | pytest + httpx (FastAPI `TestClient`) |
 
 ## Screenshots
 
@@ -30,34 +61,7 @@ A problem with one recipient never stops the others.
 
 ![Generated certificate](screenshots/generated-certificate.png)
 
-## Features
-
-- Bulk generation: one `POST` creates a job for up to 1000 recipients (configurable with `MAX_RECIPIENTS_PER_JOB`).
-- Request validation with Pydantic (HTTP 422 on malformed requests, including an event or issuer name the certificate font cannot print).
-- Per-recipient validation (empty name, invalid email, unsupported characters). Invalid recipients are recorded as `FAILED` with a reason; valid recipients are still generated.
-- Duplicate detection: a recipient whose name and email (case-insensitive) already appear earlier in the same request is recorded as `FAILED` with a "Duplicate recipient" reason, so nobody gets two certificates from one job.
-- Background processing with FastAPI `BackgroundTasks` (the `POST` returns `202 Accepted` immediately).
-- Isolated failures: each certificate is generated inside its own `try/except`.
-- Live progress: counts and `progress_percent` are updated after every certificate.
-- One professional landscape A4 certificate template (title, recipient, event, date, issuer, certificate ID). Long names, event titles and issuer names shrink and wrap onto extra lines so nothing is cut off at the page edge.
-- PDF download endpoint with a readable file name: `certificate-<recipient-name>-<certificate_id>.pdf`.
-- Automated tests with pytest (temporary database and folder per test).
-- Interactive Swagger UI at `/docs`.
-
-## Tech Stack
-
-| Purpose | Technology |
-| --- | --- |
-| Language | Python 3.10+ |
-| Web framework | FastAPI |
-| Validation | Pydantic v2 |
-| ORM | SQLAlchemy 2.0 |
-| Database | SQLite (local development) |
-| PDF generation | ReportLab |
-| Server | Uvicorn |
-| Tests | pytest + httpx (FastAPI `TestClient`) |
-
-## Architecture
+## System Architecture
 
 ```
 Client
@@ -82,8 +86,8 @@ Client
 
 ## Project Structure
 
-```
-.
+```text
+aereo-bulk-certificate-generator/
 ├── app/
 │   ├── main.py                    # FastAPI app, startup, error handlers
 │   ├── api/
@@ -115,36 +119,77 @@ Client
 └── README.md
 ```
 
-## Database Design
+## Getting Started
 
-Two tables with a one-to-many relationship.
+### Prerequisites
 
-**generation_jobs** - one row per bulk request
+- Python 3.10 or newer
 
-| Column | Meaning |
-| --- | --- |
-| id (PK) | UUID string |
-| event_name, event_date, issuer_name | Certificate information shared by all recipients |
-| status | `PENDING`, `PROCESSING`, `COMPLETED`, `COMPLETED_WITH_ERRORS`, `FAILED` |
-| total_recipients, successful_count, failed_count | Progress counters |
-| created_at, updated_at, completed_at | Timestamps |
+SQLite is included with Python, so there is no database server to install.
 
-**certificates** - one row per recipient
+### Installation
 
-| Column | Meaning |
-| --- | --- |
-| id (PK) | UUID string (also printed on the PDF) |
-| job_id (FK -> generation_jobs.id) | Owning job |
-| position | Order of the recipient in the request |
-| recipient_name, recipient_email | Recipient data as submitted |
-| status | `PENDING`, `SUCCESS`, `FAILED` |
-| file_path | PDF path relative to `generated/` (NULL until success) |
-| error_message | Why it failed (NULL otherwise) |
-| created_at | Timestamp |
+```bash
+git clone https://github.com/kethan1906/aereo-bulk-certificate-generator.git
+cd aereo-bulk-certificate-generator
+python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+```
 
-**Why two tables?** Job-level data (event, issuer, counters) exists once per request, while recipient-level data (name, email, result, file, error) exists once per person. Keeping them separate avoids repeating the event details on every row and lets each recipient have its own status and error. That per-recipient status is what makes partial failure reportable.
+### Configuration
 
-## API Endpoints
+No configuration is required. These optional environment variables override the defaults (set them in your shell; the app does not read a `.env` file):
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `DATABASE_URL` | `sqlite:///<project>/certificates.db` | SQLAlchemy database URL |
+| `GENERATED_DIR` | `<project>/generated` | Folder where PDFs are written |
+| `MAX_RECIPIENTS_PER_JOB` | `1000` | Largest recipient list accepted in one request (integer, at least 1) |
+
+### Database setup
+
+None needed: the SQLite file `certificates.db` and the `generated/` folder are created automatically at startup.
+
+### Running the application
+
+```bash
+uvicorn app.main:app --reload
+```
+
+Open the Swagger UI at http://127.0.0.1:8000/docs. There is no web front end; you can also use `curl` or any HTTP client.
+
+### Example usage
+
+```bash
+# 1. Create a job
+curl -X POST http://127.0.0.1:8000/api/v1/generation-jobs \
+  -H "Content-Type: application/json" \
+  -d '{
+    "event_name": "Python Workshop",
+    "event_date": "2026-10-01",
+    "issuer_name": "AEREO",
+    "recipients": [
+      {"name": "John Doe", "email": "john@example.com"},
+      {"name": "Jane Doe", "email": "jane@example.com"}
+    ]
+  }'
+
+# 2. Check status (use the job_id from step 1)
+curl http://127.0.0.1:8000/api/v1/generation-jobs/<job_id>
+
+# 3. Download a certificate (use a certificate_id from step 2)
+curl -o certificate.pdf http://127.0.0.1:8000/api/v1/certificates/<certificate_id>
+```
+
+## API Reference
+
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| `POST` | `/api/v1/generation-jobs` | Create a bulk generation job |
+| `GET` | `/api/v1/generation-jobs/{job_id}` | Job status, progress and per-recipient results |
+| `GET` | `/api/v1/certificates/{certificate_id}` | Download a certificate PDF |
+| `GET` | `/health` | Health check |
 
 Base path: `/api/v1`. Interactive docs: `http://127.0.0.1:8000/docs`.
 
@@ -245,7 +290,38 @@ Errors:
 
 `GET /health` returns `{"status": "ok"}`.
 
-## Certificate Generation Flow
+## Implementation Details
+
+### Database design
+
+Two tables with a one-to-many relationship.
+
+**generation_jobs** - one row per bulk request
+
+| Column | Meaning |
+| --- | --- |
+| id (PK) | UUID string |
+| event_name, event_date, issuer_name | Certificate information shared by all recipients |
+| status | `PENDING`, `PROCESSING`, `COMPLETED`, `COMPLETED_WITH_ERRORS`, `FAILED` |
+| total_recipients, successful_count, failed_count | Progress counters |
+| created_at, updated_at, completed_at | Timestamps |
+
+**certificates** - one row per recipient
+
+| Column | Meaning |
+| --- | --- |
+| id (PK) | UUID string (also printed on the PDF) |
+| job_id (FK -> generation_jobs.id) | Owning job |
+| position | Order of the recipient in the request |
+| recipient_name, recipient_email | Recipient data as submitted |
+| status | `PENDING`, `SUCCESS`, `FAILED` |
+| file_path | PDF path relative to `generated/` (NULL until success) |
+| error_message | Why it failed (NULL otherwise) |
+| created_at | Timestamp |
+
+**Why two tables?** Job-level data (event, issuer, counters) exists once per request, while recipient-level data (name, email, result, file, error) exists once per person. Keeping them separate avoids repeating the event details on every row and lets each recipient have its own status and error. That per-recipient status is what makes partial failure reportable.
+
+### Certificate generation flow
 
 1. The service builds a `CertificateData` object (certificate id, recipient name, event name, date, issuer).
 2. `certificate_template.draw_certificate` draws the single predefined design onto a ReportLab canvas. Long names, event titles and issuer names first shrink, then wrap onto extra lines; the elements below move down so nothing overlaps or leaves the page. Normal-length text is drawn exactly as in the original design.
@@ -253,7 +329,7 @@ Errors:
 4. The service stores the *relative* path in `certificates.file_path`.
 5. `GET /api/v1/certificates/{id}` looks up the row, resolves the path and returns the file.
 
-## Bulk Processing Flow
+### Bulk processing flow
 
 1. `POST /api/v1/generation-jobs` -> Pydantic validates the request shape.
 2. `create_job` validates every recipient. Valid recipients become `PENDING` certificates; invalid ones, and repeats of a recipient already listed earlier in the request, are stored as `FAILED` with an error message. Everything is saved in one transaction.
@@ -263,7 +339,7 @@ Errors:
 6. When the loop ends the job becomes `COMPLETED` (no failures), `COMPLETED_WITH_ERRORS` (mixed) or `FAILED` (nothing succeeded).
 7. The client polls `GET /api/v1/generation-jobs/{job_id}` and downloads each certificate from its `download_url`.
 
-## Error Handling
+### Error handling
 
 | Situation | Behaviour |
 | --- | --- |
@@ -278,6 +354,22 @@ Errors:
 | Unexpected crash inside the background task | Remaining `PENDING` certificates are marked `FAILED`, the job is marked `FAILED` so it never stays stuck in `PROCESSING` |
 
 Stack traces and SQL are logged, never returned to the client.
+
+### Design decisions
+
+- **FastAPI**: automatic request validation, automatic Swagger docs, dependency injection and built-in background tasks keep the code short and explainable.
+- **SQLite**: zero setup for local development and for reviewers. SQLAlchemy makes switching to PostgreSQL a configuration change (`DATABASE_URL`) plus a driver.
+- **SQLAlchemy**: maps tables to Python classes, prevents hand-written SQL strings and works with any relational database.
+- **Service layer**: routes stay thin; the business rules (validation per recipient, status transitions, failure isolation) live in one place and can be tested without HTTP.
+- **Repository layer**: only database queries live here, so the service is not mixed with query details. Repositories never commit; the service controls transaction boundaries.
+- **Bulk jobs**: one request creates one job with many recipients, so the client makes 1 call to start and polls 1 endpoint instead of making N calls.
+- **Background processing (FastAPI `BackgroundTasks`)**: generating hundreds of PDFs inside the request would keep the client waiting and risk timeouts. Returning `202` immediately and letting the client poll is simple and needs no extra infrastructure. Trade-off: the task runs inside the web process, so jobs in flight are lost if the server stops (see Future Improvements).
+- **Per-recipient validation in the service**: the schema checks types and required fields; recipient content (empty name, bad email) is checked per recipient so one bad row does not reject the whole bulk request (assignment: "failure of one certificate should not prevent others").
+- **Individual failures do not stop the job**: every certificate is generated in its own `try/except` and gets its own status. The job finishes with an accurate summary (`COMPLETED_WITH_ERRORS`).
+- **Counts recomputed from the database** after each recipient (`GROUP BY status`) so counters can never drift from the certificate rows.
+- **Relative file paths in the database**: the output folder can move without rewriting rows.
+- **PDF font limitation**: the built-in Helvetica font supports Western (cp1252) characters only. Names outside it (for example Telugu or Chinese) are rejected per recipient with a clear error instead of producing a broken PDF.
+- **Tables created at startup** with `create_all` instead of migrations, to keep the project small.
 
 ## Testing
 
@@ -298,79 +390,7 @@ Tests use a temporary SQLite database and a temporary output folder for each tes
 
 The suite currently has 46 tests.
 
-## Setup
-
-Requires Python 3.10 or newer.
-
-```bash
-git clone https://github.com/kethan1906/aereo-bulk-certificate-generator.git
-cd aereo-bulk-certificate-generator
-python -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-```
-
-## Running Locally
-
-```bash
-uvicorn app.main:app --reload
-```
-
-- Swagger UI: http://127.0.0.1:8000/docs
-- The SQLite file `certificates.db` and the `generated/` folder are created automatically.
-
-### Environment configuration
-
-No configuration is required. These optional environment variables override the defaults (set them in your shell; the app does not read a `.env` file):
-
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `DATABASE_URL` | `sqlite:///<project>/certificates.db` | SQLAlchemy database URL |
-| `GENERATED_DIR` | `<project>/generated` | Folder where PDFs are written |
-| `MAX_RECIPIENTS_PER_JOB` | `1000` | Largest recipient list accepted in one request (integer, at least 1) |
-
-There is no web front end: use the Swagger UI at `/docs`, `curl`, or any HTTP client.
-
-## Example API Usage
-
-```bash
-# 1. Create a job
-curl -X POST http://127.0.0.1:8000/api/v1/generation-jobs \
-  -H "Content-Type: application/json" \
-  -d '{
-    "event_name": "Python Workshop",
-    "event_date": "2026-10-01",
-    "issuer_name": "AEREO",
-    "recipients": [
-      {"name": "John Doe", "email": "john@example.com"},
-      {"name": "Jane Doe", "email": "jane@example.com"}
-    ]
-  }'
-
-# 2. Check status (use the job_id from step 1)
-curl http://127.0.0.1:8000/api/v1/generation-jobs/<job_id>
-
-# 3. Download a certificate (use a certificate_id from step 2)
-curl -o certificate.pdf http://127.0.0.1:8000/api/v1/certificates/<certificate_id>
-```
-
-## Design Decisions
-
-- **FastAPI**: automatic request validation, automatic Swagger docs, dependency injection and built-in background tasks keep the code short and explainable.
-- **SQLite**: zero setup for local development and for reviewers. SQLAlchemy makes switching to PostgreSQL a configuration change (`DATABASE_URL`) plus a driver.
-- **SQLAlchemy**: maps tables to Python classes, prevents hand-written SQL strings and works with any relational database.
-- **Service layer**: routes stay thin; the business rules (validation per recipient, status transitions, failure isolation) live in one place and can be tested without HTTP.
-- **Repository layer**: only database queries live here, so the service is not mixed with query details. Repositories never commit; the service controls transaction boundaries.
-- **Bulk jobs**: one request creates one job with many recipients, so the client makes 1 call to start and polls 1 endpoint instead of making N calls.
-- **Background processing (FastAPI `BackgroundTasks`)**: generating hundreds of PDFs inside the request would keep the client waiting and risk timeouts. Returning `202` immediately and letting the client poll is simple and needs no extra infrastructure. Trade-off: the task runs inside the web process, so jobs in flight are lost if the server stops (see Future Improvements).
-- **Per-recipient validation in the service**: the schema checks types and required fields; recipient content (empty name, bad email) is checked per recipient so one bad row does not reject the whole bulk request (assignment: "failure of one certificate should not prevent others").
-- **Individual failures do not stop the job**: every certificate is generated in its own `try/except` and gets its own status. The job finishes with an accurate summary (`COMPLETED_WITH_ERRORS`).
-- **Counts recomputed from the database** after each recipient (`GROUP BY status`) so counters can never drift from the certificate rows.
-- **Relative file paths in the database**: the output folder can move without rewriting rows.
-- **PDF font limitation**: the built-in Helvetica font supports Western (cp1252) characters only. Names outside it (for example Telugu or Chinese) are rejected per recipient with a clear error instead of producing a broken PDF.
-- **Tables created at startup** with `create_all` instead of migrations, to keep the project small.
-
-## Known Limitations
+## Limitations
 
 - **Backend only.** There is no browser UI; Swagger at `/docs` is the interactive interface.
 - **JSON input only.** Recipients are sent as a JSON list. CSV/Excel upload is not implemented.
@@ -396,4 +416,7 @@ These are **not implemented**; they are realistic next steps.
 
 ## Author
 
-**M. Srinikethan** – GitHub: [@kethan1906](https://github.com/kethan1906)
+**M. Srinikethan**  
+B.Tech, Data Science  
+VNR Vignana Jyothi Institute of Engineering and Technology (VNR VJIET)  
+GitHub: [@kethan1906](https://github.com/kethan1906)
