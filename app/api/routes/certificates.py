@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_db, get_settings
 from app.core.config import Settings
 from app.services.generation_service import GenerationService
+from app.utils.validators import safe_filename_part
 
 router = APIRouter(prefix="/certificates", tags=["Certificates"])
 
@@ -28,5 +29,10 @@ def download_certificate(
     return FileResponse(
         path,
         media_type="application/pdf",
-        filename=f"certificate-{certificate.id}.pdf",
+        # Recipient name makes bulk downloads easy to tell apart; the id keeps
+        # the name unique and traceable.
+        filename=(
+            f"certificate-{safe_filename_part(certificate.recipient_name)}"
+            f"-{certificate.id}.pdf"
+        ),
     )

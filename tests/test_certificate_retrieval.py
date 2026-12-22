@@ -12,7 +12,9 @@ def test_generated_certificate_can_be_downloaded_as_pdf(client):
     assert response.status_code == 200
     assert response.headers["content-type"] == "application/pdf"
     assert response.content.startswith(b"%PDF")
-    assert certificate["certificate_id"] in response.headers["content-disposition"]
+    disposition = response.headers["content-disposition"]
+    assert certificate["certificate_id"] in disposition
+    assert "certificate-john-doe-" in disposition  # readable name for bulk downloads
 
 
 def test_unknown_certificate_returns_404(client):

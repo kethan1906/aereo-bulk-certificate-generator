@@ -79,3 +79,66 @@ def test_invalid_recipients_are_marked_failed_and_valid_ones_still_succeed(clien
 )
 def test_validate_recipient(name, email, expected):
     assert validate_recipient(name, email) == expected
+
+
+@pytest.mark.parametrize("field", ["event_name", "issuer_name"])
+def test_unprintable_event_or_issuer_name_is_rejected_with_422(client, session_factory, field):
+    """These fields appear on every certificate, so they are checked up front."""
+    response = client.post(JOBS_URL, json=make_payload(**{field: "తెలుగు వర్క్‌షాప్"}))
+
+    assert response.status_code == 422
+    assert "certificate font cannot display" in response.text
+    with session_factory() as db:
+        assert db.query(GenerationJob).count() == 0
+
+
+def test_duplicate_recipient_is_reported_and_first_copy_is_generated(client):
+    recipients = [
+        {"name": "John Doe", "email": "john@example.com"},
+        {"name": "Jane Doe", "email": "jane@example.com"},
+        {"name": "  john   DOE ", "email": "JOHN@example.com"},  # same person again
+    ]
+    job = get_job(client, submit_job(client, make_payload(recipients)))
+    results = job["certificates"]
+
+    assert [r["status"] for r in results] == ["SUCCESS", "SUCCESS", "FAILED"]
+    assert results[2]["error_message"].startswith("Duplicate recipient")
+    assert "position 1" in results[2]["error_message"]
+    assert job["status"] == "COMPLETED_WITH_ERRORS"
+    assert (job["successful_count"], job["failed_count"]) == (2, 1)
+
+
+def test_same_name_with_different_email_is_not_a_duplicate(client):
+    recipients = [
+        {"name": "Priya Sharma", "email": "priya.s@example.com"},
+        {"name": "Priya Sharma", "email": "priya.sharma@example.com"},
+    ]
+    job = get_job(client, submit_job(client, make_payload(recipients)))
+
+    assert [r["status"] for r in job["certificates"]] == ["SUCCESS", "SUCCESS"]
+
+
+def test_invalid_recipient_does_not_block_a_later_valid_copy(client):
+    """Duplicate detection only compares valid recipients."""
+    recipients = [
+        {"name": "Ravi Kumar", "email": "not-an-email"},
+        {"name": "Ravi Kumar", "email": "ravi@example.com"},
+    ]
+    job = get_job(client, submit_job(client, make_payload(recipients)))
+
+    assert [r["status"] for r in job["certificates"]] == ["FAILED", "SUCCESS"]
+
+
+def test_max_recipients_per_job_is_read_from_the_environment(monkeypatch):
+    from app.core.config import Settings
+
+    monkeypatch.setenv("MAX_RECIPIENTS_PER_JOB", "25")
+    assert Settings().max_recipients_per_job == 25
+
+    monkeypatch.setenv("MAX_RECIPIENTS_PER_JOB", "zero")
+    with pytest.raises(ValueError, match="must be an integer"):
+        Settings()
+
+    monkeypatch.setenv("MAX_RECIPIENTS_PER_JOB", "0")
+    with pytest.raises(ValueError, match="at least 1"):
+        Settings()

@@ -2,8 +2,11 @@
 
 from datetime import date
 
+import pytest
+from reportlab.pdfbase.pdfmetrics import stringWidth
+
 from app.services.certificate_pdf_service import generate_certificate_pdf
-from app.templates.certificate_template import CertificateData
+from app.templates.certificate_template import USABLE_WIDTH, CertificateData, fit_text
 from tests.helpers import get_job, make_payload, submit_job
 
 
@@ -54,3 +57,27 @@ def test_each_certificate_has_its_own_file(client, test_settings):
 
     assert len(ids) == 2
     assert files == ids
+
+
+def test_short_text_keeps_the_original_design_size():
+    assert fit_text("Python Workshop", "Helvetica-Bold", 26, 12, USABLE_WIDTH) == (
+        26,
+        ["Python Workshop"],
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "International Conference on Advanced Aerospace Engineering, Avionics Systems "
+        "and Unmanned Aerial Vehicle Design 2026 - Hyderabad Chapter Annual Meet",
+        "W" * 200,  # widest possible characters, no spaces to wrap on
+    ],
+)
+def test_long_text_is_wrapped_so_no_line_leaves_the_page(text):
+    size, lines = fit_text(text, "Helvetica-Bold", 26, 12, USABLE_WIDTH)
+
+    assert len(lines) > 1
+    assert "".join(lines).replace(" ", "") == text.replace(" ", "")  # nothing lost
+    for line in lines:
+        assert stringWidth(line, "Helvetica-Bold", size) <= USABLE_WIDTH

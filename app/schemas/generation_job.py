@@ -2,10 +2,11 @@
 
 from datetime import date, datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.config import settings
 from app.models.enums import CertificateStatus, JobStatus
+from app.utils.validators import is_printable_by_certificate_font
 
 
 class RecipientIn(BaseModel):
@@ -33,6 +34,18 @@ class GenerationJobCreate(BaseModel):
     recipients: list[RecipientIn] = Field(
         min_length=1, max_length=settings.max_recipients_per_job
     )
+
+    @field_validator("event_name", "issuer_name")
+    @classmethod
+    def must_be_printable(cls, value: str) -> str:
+        # These appear on EVERY certificate of the job, so an unprintable value
+        # rejects the whole request (422) instead of producing broken PDFs.
+        if not is_printable_by_certificate_font(value):
+            raise ValueError(
+                "contains characters the certificate font cannot display "
+                "(only Western/Latin characters are supported)"
+            )
+        return value
 
 
 class JobCreatedResponse(BaseModel):

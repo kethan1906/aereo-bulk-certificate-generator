@@ -20,6 +20,17 @@ def _default_generated_dir() -> Path:
     return Path(os.getenv("GENERATED_DIR", str(BASE_DIR / "generated")))
 
 
+def _default_max_recipients() -> int:
+    raw = os.getenv("MAX_RECIPIENTS_PER_JOB", "1000")
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ValueError(f"MAX_RECIPIENTS_PER_JOB must be an integer, got {raw!r}") from exc
+    if value < 1:
+        raise ValueError("MAX_RECIPIENTS_PER_JOB must be at least 1")
+    return value
+
+
 @dataclass(frozen=True)
 class Settings:
     """Immutable settings object. Tests create their own instance."""
@@ -27,7 +38,7 @@ class Settings:
     database_url: str = field(default_factory=_default_database_url)
     generated_dir: Path = field(default_factory=_default_generated_dir)
     # Upper bound for one request. Keeps a single job's size predictable.
-    max_recipients_per_job: int = 1000
+    max_recipients_per_job: int = field(default_factory=_default_max_recipients)
 
 
 settings = Settings()

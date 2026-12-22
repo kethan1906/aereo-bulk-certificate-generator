@@ -29,11 +29,15 @@ from app.schemas.generation_job import GenerationJobCreate
 from app.services.certificate_pdf_service import generate_certificate_pdf
 from app.templates.certificate_template import CertificateData
 from app.utils.time_utils import utc_now
-from app.utils.validators import validate_recipient
+from app.utils.validators import recipient_key, validate_recipient
 
 logger = logging.getLogger(__name__)
 
 PDF_FAILURE_MESSAGE = "Certificate PDF could not be generated."
+DUPLICATE_MESSAGE = (
+    "Duplicate recipient: the same name and email appear earlier in this request "
+    "(position {first})."
+)
 
 
 class GenerationService:
@@ -55,8 +59,17 @@ class GenerationService:
         self.jobs.add(job)
 
         certificates: list[Certificate] = []
+        first_position: dict[tuple[str, str], int] = {}
         for position, recipient in enumerate(payload.recipients):
             error = validate_recipient(recipient.name, recipient.email)
+            if error is None:
+                # Only valid recipients are compared, so the first valid copy
+                # is generated and later copies are reported, not silently dropped.
+                key = recipient_key(recipient.name, recipient.email)
+                if key in first_position:
+                    error = DUPLICATE_MESSAGE.format(first=first_position[key] + 1)
+                else:
+                    first_position[key] = position
             certificates.append(
                 Certificate(
                     job_id=job.id,
